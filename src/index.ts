@@ -11,6 +11,7 @@ export {
   type TriviaBuzzerInput,
   type DrawingPadInput,
   type VotingInput,
+  type GamepadInput,
   type VotingConfig,
   type DrawingPadConfig,
   type TemplateConfig,

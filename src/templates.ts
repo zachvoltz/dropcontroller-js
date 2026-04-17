@@ -1,7 +1,7 @@
 // Built-in controller templates. Must stay in sync with the renderers in
 // apps/web/src/pages/play.astro and the catalog in apps/web/src/pages/docs.astro.
 
-export type TemplateId = "button" | "trivia-buzzer" | "drawing-pad" | "voting";
+export type TemplateId = "button" | "trivia-buzzer" | "drawing-pad" | "voting" | "gamepad";
 
 export type TemplateMeta = {
   id: TemplateId;
@@ -10,10 +10,11 @@ export type TemplateMeta = {
 };
 
 export const TEMPLATES: TemplateMeta[] = [
-  { id: "button",         label: "Big button",     blurb: "One big tap surface. Good for `hello world` and testing." },
-  { id: "trivia-buzzer",  label: "Trivia buzzer",  blurb: "Fast-tap buzzer. Phone debounces and timestamps the press." },
-  { id: "drawing-pad",    label: "Drawing pad",    blurb: "Freeform drawing surface. Emits normalized stroke events." },
-  { id: "voting",         label: "Voting",         blurb: "Multiple-choice. Host sets the options; phone renders them." },
+  { id: "gamepad",        label: "Game controller", blurb: "Thumb-stick (with D-pad events), four face buttons, L/R triggers, pause." },
+  { id: "button",         label: "Big button",      blurb: "One big tap surface. Good for `hello world` and testing." },
+  { id: "trivia-buzzer",  label: "Trivia buzzer",   blurb: "Fast-tap buzzer. Phone debounces and timestamps the press." },
+  { id: "drawing-pad",    label: "Drawing pad",     blurb: "Freeform drawing surface. Emits normalized stroke events." },
+  { id: "voting",         label: "Voting",          blurb: "Multiple-choice. Host sets the options; phone renders them." },
 ];
 
 export function isTemplateId(value: unknown): value is TemplateId {
@@ -36,11 +37,22 @@ export type DrawingPadInput =
 
 export type VotingInput = { type: "vote"; optionId: string };
 
+// Gamepad fires several event kinds. The same thumb-pad emits both analog
+// stick (x, y in [-1, 1]) and digital d-pad events — games can listen to
+// whichever shape fits their mechanic.
+export type GamepadInput =
+  | { type: "stick"; stick: "left"; x: number; y: number }
+  | { type: "dpad"; direction: "up" | "down" | "left" | "right" | "none" }
+  | { type: "button"; button: "a" | "b" | "x" | "y"; pressed: boolean }
+  | { type: "trigger"; side: "left" | "right"; pressed: boolean }
+  | { type: "pause" };
+
 export type TemplateInput =
   | ButtonInput
   | TriviaBuzzerInput
   | DrawingPadInput
-  | VotingInput;
+  | VotingInput
+  | GamepadInput;
 
 // ===== Typed host-side messages to the phone =====
 // Templates that need setup (e.g. voting options) take a config.
