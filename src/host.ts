@@ -1,0 +1,314 @@
+import { PeerChannel, type SignalOut } from "./peer";
+import type {
+  DataMessage,
+  HostToServer,
+  IceServer,
+  PublicPlayer,
+  ServerToHost,
+  Transport,
+} from "./protocol";
+
+export type HostOptions = {
+  /** `app_xxxxxxxx` from the Beacon dashboard. */
+  appId: string;
+  /** `bk_xxxxxxxx` from the dashboard (should live in a server env, not the browser for prod games). */
+  apiKey: string;
+  /** Which built-in controller template the phones should render. */
+  controllerTemplate?: string;
+  /** Override API host — defaults to the Beacon-hosted API. */
+  apiUrl?: string;
+  /** Override web host (used to build the QR URL). Defaults to the API host's origin. */
+  webUrl?: string;
+  /** Force local-first (no TURN) or force relay (for testing). */
+  transport?: "auto" | "local-only" | "relay-only";
+};
+
+/** A connected player as seen by the host. */
+export type Player = PublicPlayer;
+
+export type ControllerInput = { type: string; [k: string]: unknown };
+
+type RoomCreateResponse = {
+  code: string;
+  qrUrl: string;
+  hostWsUrl: string;
+  playerWsUrl: string;
+  controllerTemplate: string;
+};
+
+type TurnResponse = { iceServers: IceServer[]; ttlSeconds: number };
+
+export type Room = {
+  readonly code: string;
+  readonly qrUrl: string;
+  readonly players: readonly Player[];
+  /** Register a listener that fires whenever a phone connects and is ready. */
+  onPlayerJoined(fn: (player: Player) => void): () => void;
+  /** Fires when a phone disconnects (cleanly or otherwise). */
+  onPlayerLeft(fn: (player: Player, reason: "disconnected" | "kicked" | "left") => void): () => void;
+  /** Every input event from any phone. Payload shape is template-specific. */
+  onControllerInput(fn: (player: Player, input: ControllerInput) => void): () => void;
+  /** Fires when the effective transport for a player changes (useful for metering / UI). */
+  onTransportChanged?(fn: (player: Player, transport: Transport) => void): () => void;
+  /** Send a message to one phone. */
+  sendTo(playerId: string, payload: unknown): void;
+  /** Send the same message to every phone. */
+  broadcast(payload: unknown): void;
+  /** Swap the controller UI mid-session. Every phone re-renders. */
+  setTemplate(templateId: string): Promise<void>;
+  /** Remove a phone from the room. */
+  kick(playerId: string): void;
+  /** End the session. Idempotent. */
+  close(): Promise<void>;
+};
+
+export const Beacon = {
+  /** Create and join a new room. Resolves once the room is ready for phones. */
+  host: hostRoom,
+};
+
+async function hostRoom(options: HostOptions): Promise<Room> {
+  const apiUrl = (options.apiUrl ?? defaultApiUrl()).replace(/\/$/, "");
+  const controllerTemplate = options.controllerTemplate ?? "button";
+
+  // 1. Allocate a room on the server.
+  const createRes = await fetch(`${apiUrl}/api/rooms`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${options.apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ appId: options.appId, controllerTemplate }),
+  });
+  if (!createRes.ok) {
+    throw new Error(`Beacon.host: room creation failed (${createRes.status}): ${await createRes.text()}`);
+  }
+  const created = (await createRes.json()) as RoomCreateResponse;
+
+  // 2. Get TURN credentials. Non-fatal if the TURN path is degraded.
+  const iceServers = await fetchIceServers(apiUrl, created.code);
+
+  // 3. Open the host signaling WebSocket. Must include the API key because WS
+  //    upgrades don't run through Hono middleware the same way.
+  const hostWsUrl = withQuery(created.hostWsUrl, { key: options.apiKey });
+  const ws = await openWebSocket(hostWsUrl);
+
+  // 4. Wire up state.
+  const listeners = {
+    joined: new Set<(p: Player) => void>(),
+    left: new Set<(p: Player, r: "disconnected" | "kicked" | "left") => void>(),
+    input: new Set<(p: Player, i: ControllerInput) => void>(),
+    transport: new Set<(p: Player, t: Transport) => void>(),
+  };
+  const players = new Map<string, Player>();
+  const peers = new Map<string, PeerChannel>();
+  let closed = false;
+
+  function send(msg: HostToServer) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
+
+  function makePeer(player: Player): PeerChannel {
+    const peer = new PeerChannel({
+      role: "host",
+      remoteId: player.id,
+      iceServers,
+      transportPreference: options.transport ?? "auto",
+      onSignal: (s: SignalOut) => send(signalToHostEnvelope(s, player.id)),
+      onMessage: (msg: DataMessage) => {
+        if (msg.type === "input") {
+          const fromPlayer = players.get(player.id);
+          if (fromPlayer) listeners.input.forEach((fn) => fn(fromPlayer, msg.payload as ControllerInput));
+        }
+      },
+      onTransportChange: (t) => {
+        const cur = players.get(player.id);
+        if (!cur) return;
+        const updated: Player = { ...cur, transport: t };
+        players.set(player.id, updated);
+        listeners.transport.forEach((fn) => fn(updated, t));
+      },
+    });
+    return peer;
+  }
+
+  ws.addEventListener("message", (event) => {
+    let msg: ServerToHost | null = null;
+    try { msg = JSON.parse(String(event.data)) as ServerToHost; } catch { return; }
+    if (!msg) return;
+
+    switch (msg.type) {
+      case "room_ready":
+        for (const p of msg.players) {
+          players.set(p.id, p);
+          const peer = makePeer(p);
+          peers.set(p.id, peer);
+          peer.createOffer().catch(() => {});
+        }
+        return;
+
+      case "player_joined": {
+        players.set(msg.player.id, msg.player);
+        const peer = makePeer(msg.player);
+        peers.set(msg.player.id, peer);
+        peer.createOffer().catch(() => {});
+        listeners.joined.forEach((fn) => fn(msg.player));
+        return;
+      }
+
+      case "player_left": {
+        const p = players.get(msg.playerId);
+        peers.get(msg.playerId)?.close();
+        peers.delete(msg.playerId);
+        players.delete(msg.playerId);
+        if (p) listeners.left.forEach((fn) => fn(p, msg.reason));
+        return;
+      }
+
+      case "player_renamed": {
+        const cur = players.get(msg.playerId);
+        if (cur) players.set(msg.playerId, { ...cur, name: msg.name });
+        return;
+      }
+
+      case "transport_changed": {
+        const cur = players.get(msg.playerId);
+        if (!cur) return;
+        const updated = { ...cur, transport: msg.transport };
+        players.set(msg.playerId, updated);
+        listeners.transport.forEach((fn) => fn(updated, msg.transport));
+        return;
+      }
+
+      case "answer":
+        peers.get(msg.from)?.acceptAnswer(msg.sdp).catch(() => {});
+        return;
+
+      case "ice":
+        peers.get(msg.from)?.addRemoteIce(msg.candidate as RTCIceCandidateInit).catch(() => {});
+        return;
+
+      case "relay-data":
+        peers.get(msg.from)?.handleRelayData(msg.payload as DataMessage);
+        return;
+
+      case "ping":
+        send({ type: "pong" });
+        return;
+
+      case "error":
+        console.error(`[beacon] server error: ${msg.message}`);
+        return;
+    }
+  });
+
+  ws.addEventListener("close", () => {
+    if (closed) return;
+    // In 3a we don't reconnect automatically — the session is over if the WS drops.
+    // A polish task in 3c+ is to retry with the same room code + API key.
+    closed = true;
+    for (const p of peers.values()) p.close();
+    peers.clear();
+  });
+
+  // Send hello once connected (openWebSocket already waited for open)
+  send({ type: "hello" });
+
+  const room: Room = {
+    code: created.code,
+    qrUrl: created.qrUrl,
+    get players() {
+      return [...players.values()];
+    },
+    onPlayerJoined(fn) { listeners.joined.add(fn); return () => listeners.joined.delete(fn); },
+    onPlayerLeft(fn) { listeners.left.add(fn); return () => listeners.left.delete(fn); },
+    onControllerInput(fn) { listeners.input.add(fn); return () => listeners.input.delete(fn); },
+    onTransportChanged(fn) { listeners.transport.add(fn); return () => listeners.transport.delete(fn); },
+    sendTo(playerId, payload) {
+      const peer = peers.get(playerId);
+      if (peer) peer.send({ type: "host_message", payload });
+    },
+    broadcast(payload) {
+      for (const peer of peers.values()) peer.send({ type: "host_message", payload });
+    },
+    async setTemplate(templateId) {
+      send({ type: "set_template", templateId });
+    },
+    kick(playerId) {
+      send({ type: "kick", playerId });
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      send({ type: "close" });
+      try { ws.close(1000, "closed by host"); } catch {}
+      for (const p of peers.values()) p.close();
+      peers.clear();
+    },
+  };
+
+  return room;
+}
+
+// ===== Helpers =====
+
+function signalToHostEnvelope(signal: SignalOut, toPlayerId: string): HostToServer {
+  switch (signal.type) {
+    case "offer":
+    case "answer":
+      return { type: signal.type, to: toPlayerId, sdp: signal.sdp };
+    case "ice":
+      return { type: "ice", to: toPlayerId, candidate: signal.candidate };
+    case "relay-data":
+      return { type: "relay-data", to: toPlayerId, payload: signal.payload };
+    case "transport":
+      // The server tracks player transport, not host's — so no server-bound
+      // event for the host's own transport view. Player peers emit their own
+      // transport upstream via the player protocol.
+      return { type: "pong" };
+  }
+}
+
+async function fetchIceServers(apiUrl: string, code: string): Promise<IceServer[]> {
+  try {
+    const res = await fetch(`${apiUrl}/api/rooms/${code}/turn-credentials`);
+    if (!res.ok) return [];
+    const body = (await res.json()) as TurnResponse;
+    return body.iceServers ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function openWebSocket(url: string): Promise<WebSocket> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url);
+    const timeout = setTimeout(() => {
+      try { ws.close(); } catch {}
+      reject(new Error("Beacon.host: timed out opening signaling WebSocket"));
+    }, 10_000);
+    ws.addEventListener("open", () => {
+      clearTimeout(timeout);
+      resolve(ws);
+    }, { once: true });
+    ws.addEventListener("error", () => {
+      clearTimeout(timeout);
+      reject(new Error("Beacon.host: signaling WebSocket error"));
+    }, { once: true });
+  });
+}
+
+function withQuery(url: string, params: Record<string, string>): string {
+  const u = new URL(url);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return u.toString();
+}
+
+function defaultApiUrl(): string {
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") return window.location.origin;
+    if (host.endsWith("pages.dev") || host === "usebeacon.dev") return window.location.origin;
+  }
+  return "https://beacon-web-35a.pages.dev";
+}

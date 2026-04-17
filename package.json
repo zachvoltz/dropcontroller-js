@@ -1,0 +1,19 @@
+{
+  "name": "@beacon/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./player": {
+      "types": "./src/player.ts",
+      "default": "./src/player.ts"
+    }
+  },
+  "types": "./src/index.ts",
+  "files": ["src", "README.md"]
+}
