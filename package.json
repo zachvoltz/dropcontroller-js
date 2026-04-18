@@ -15,5 +15,11 @@
     }
   },
   "types": "./src/index.ts",
-  "files": ["src", "README.md"]
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "dependencies": {
+    "@msgpack/msgpack": "^3.1.3"
+  }
 }

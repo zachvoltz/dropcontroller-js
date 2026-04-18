@@ -165,6 +165,28 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         return;
       }
 
+      case "player_disconnected": {
+        // Transient — player WS dropped but the server is still holding their
+        // slot for the grace window. Nothing to do at the SDK level; app code
+        // will see relay-data stop flowing and can show its own indicator.
+        return;
+      }
+
+      case "player_resumed": {
+        // Player came back within the grace window. The phone's WebRTC state
+        // is almost certainly broken (ICE dies with the network blip), so we
+        // tear down the stale PeerChannel and re-handshake from scratch. The
+        // playerId is unchanged, so callers' `onControllerInput` keeps working
+        // against the same Player identity.
+        peers.get(msg.player.id)?.close();
+        peers.delete(msg.player.id);
+        players.set(msg.player.id, msg.player);
+        const peer = makePeer(msg.player);
+        peers.set(msg.player.id, peer);
+        peer.createOffer().catch(() => {});
+        return;
+      }
+
       case "player_renamed": {
         const cur = players.get(msg.playerId);
         if (cur) players.set(msg.playerId, { ...cur, name: msg.name });
@@ -189,7 +211,7 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         return;
 
       case "relay-data":
-        peers.get(msg.from)?.handleRelayData(msg.payload as DataMessage);
+        peers.get(msg.from)?.handleRelayData(msg.payload);
         return;
 
       case "ping":

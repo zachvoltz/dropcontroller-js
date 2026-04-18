@@ -1,13 +1,9 @@
 import type { DataMessage, IceServer, Transport } from "./protocol";
+import { encodeDataMessage, decodeDataMessage, bytesToBase64, base64ToBytes } from "./wire";
 
 // Time to wait for a direct ICE connection before we declare "relay" the
 // effective transport. Relay-data messages bridge the gap until this fires.
 const ICE_TIMEOUT_MS = 5_000;
-
-// How long a caller can let outbound traffic build up while the data channel
-// is still opening. Past this, we drop (the caller's protocol must tolerate
-// loss during connection setup — which they all do in practice).
-const MAX_OUTBOUND_QUEUE = 256;
 
 type PeerRole = "host" | "player";
 
@@ -43,7 +39,9 @@ export type SignalOut =
   | { type: "offer"; sdp: string }
   | { type: "answer"; sdp: string }
   | { type: "ice"; candidate: RTCIceCandidateInit }
-  | { type: "relay-data"; payload: DataMessage }
+  // Relay payload is the msgpack-encoded DataMessage, base64-wrapped so it
+  // round-trips through the JSON signaling envelope.
+  | { type: "relay-data"; payload: string }
   | { type: "transport"; transport: Transport };
 
 export class PeerChannel {
@@ -60,7 +58,6 @@ export class PeerChannel {
   private transport: Transport = "relay"; // pessimistic until proven otherwise
   private transportReported = false;
   private iceTimer?: ReturnType<typeof setTimeout>;
-  private outbound: DataMessage[] = [];
   private closed = false;
 
   constructor(opts: PeerChannelOptions) {
@@ -145,8 +142,16 @@ export class PeerChannel {
     }
   }
 
-  /** Feed an inbound relay-data message (wire fallback path). */
-  handleRelayData(msg: DataMessage): void {
+  /** Feed an inbound relay-data payload (base64 of msgpack bytes). */
+  handleRelayData(payload: unknown): void {
+    if (typeof payload !== "string") return;
+    let msg: DataMessage | null;
+    try {
+      msg = decodeDataMessage(base64ToBytes(payload));
+    } catch {
+      msg = null;
+    }
+    if (!msg) return;
     this.onMessage(msg);
     // When we receive bytes via relay, we know the effective transport is relay.
     this.reportTransport("relay");
@@ -155,20 +160,22 @@ export class PeerChannel {
   /** Send a DataMessage to the remote peer — prefers DC, falls back to relay. */
   send(msg: DataMessage): void {
     if (this.closed) return;
+    const bytes = encodeDataMessage(msg);
     if (this.dc?.readyState === "open") {
       try {
-        this.dc.send(JSON.stringify(msg));
+        // RTCDataChannel.send accepts ArrayBufferView at runtime; the TS lib
+        // narrows to an ArrayBuffer-backed variant, so the cast unblocks the
+        // msgpack Uint8Array without a wasted copy.
+        this.dc.send(bytes as unknown as ArrayBuffer);
       } catch {
-        // DC might have died between readyState check and send; queue + fall back.
-        this.queue(msg);
-        this.onSignal({ type: "relay-data", payload: msg });
+        // DC might have died between readyState check and send; fall back to relay.
+        this.onSignal({ type: "relay-data", payload: bytesToBase64(bytes) });
       }
       return;
     }
     // DC not open yet → relay path until it's up. If ICE never connects,
     // relay is the permanent path for this peer.
-    this.onSignal({ type: "relay-data", payload: msg });
-    this.queue(msg);
+    this.onSignal({ type: "relay-data", payload: bytesToBase64(bytes) });
   }
 
   close(): void {
@@ -182,19 +189,14 @@ export class PeerChannel {
 
   private attachDataChannel(dc: RTCDataChannel): void {
     this.dc = dc;
+    dc.binaryType = "arraybuffer";
     dc.onopen = () => {
-      // Drain anything we queued while waiting — these already went via relay,
-      // so we just drop them here to avoid dupes. The queue exists mostly as
-      // a bound on relay-path usage during setup.
-      this.outbound = [];
       this.onReady?.();
     };
     dc.onmessage = (ev) => {
       let parsed: DataMessage | null = null;
-      try {
-        parsed = typeof ev.data === "string" ? (JSON.parse(ev.data) as DataMessage) : null;
-      } catch {
-        parsed = null;
+      if (ev.data instanceof ArrayBuffer) {
+        parsed = decodeDataMessage(new Uint8Array(ev.data));
       }
       if (parsed) this.onMessage(parsed);
     };
@@ -202,11 +204,6 @@ export class PeerChannel {
       // If DC closes while the pc is still alive we'll fall back to relay.
       if (!this.closed) this.reportTransport("relay");
     };
-  }
-
-  private queue(msg: DataMessage): void {
-    this.outbound.push(msg);
-    while (this.outbound.length > MAX_OUTBOUND_QUEUE) this.outbound.shift();
   }
 
   private reportTransport(t: Transport): void {
