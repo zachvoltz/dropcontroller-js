@@ -1,8 +1,10 @@
 import { PeerChannel, type SignalOut } from "./peer";
 import type {
   DataMessage,
+  GameState,
   IceServer,
   PlayerToServer,
+  Question,
   ServerToPlayer,
   Transport,
 } from "./protocol";
@@ -25,6 +27,9 @@ export type PlayerOptions = {
   transport?: "auto" | "local-only" | "relay-only";
 };
 
+/** A question from the host, with the server-assigned questionId attached. */
+export type IncomingQuestion = Question & { questionId: string };
+
 export type PlayerSession = {
   readonly playerId: string;
   readonly controllerTemplate: string;
@@ -36,8 +41,26 @@ export type PlayerSession = {
   onRoomClosed(
     fn: (reason: "host_left" | "host_closed" | "kicked" | "disconnected") => void
   ): () => void;
+  /**
+   * Host pushed a new partial game state (e.g. `{ paused: true }`). The
+   * payload is the delta the host just sent — the caller is responsible
+   * for merging into any running cache if they care about full state.
+   */
+  onGameState(fn: (state: GameState) => void): () => void;
+  /**
+   * Host asked a question of this phone. Caller renders UI per question.type
+   * and eventually calls `answerQuestion(questionId, value)` to reply.
+   */
+  onQuestion(fn: (q: IncomingQuestion) => void): () => void;
+  /**
+   * Host withdrew a previously-asked question — either because every target
+   * already answered or the ask() timed out. UI should dismiss the dialog.
+   */
+  onQuestionCancel(fn: (questionId: string) => void): () => void;
   /** Send an input event up to the host. */
   sendInput(payload: unknown): void;
+  /** Reply to an outstanding question. Silent if the id is unknown/stale. */
+  answerQuestion(questionId: string, value: string | string[]): void;
   /** Leave the room. Idempotent. */
   close(): void;
 };
@@ -91,6 +114,9 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
     templateChanged: new Set<(templateId: string) => void>(),
     transportChanged: new Set<(t: Transport) => void>(),
     roomClosed: new Set<(reason: "host_left" | "host_closed" | "kicked" | "disconnected") => void>(),
+    gameState: new Set<(state: GameState) => void>(),
+    question: new Set<(q: IncomingQuestion) => void>(),
+    questionCancel: new Set<(questionId: string) => void>(),
   };
 
   function send(msg: PlayerToServer) {
@@ -138,6 +164,14 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
         } else if (msg.type === "template_switch") {
           state.controllerTemplate = msg.templateId;
           listeners.templateChanged.forEach((fn) => fn(msg.templateId));
+        } else if (msg.type === "gamestate") {
+          listeners.gameState.forEach((fn) => fn(msg.state));
+        } else if (msg.type === "question") {
+          listeners.question.forEach((fn) =>
+            fn({ questionId: msg.questionId, ...msg.question })
+          );
+        } else if (msg.type === "question_cancel") {
+          listeners.questionCancel.forEach((fn) => fn(msg.questionId));
         }
       },
       onTransportChange: (t) => {
@@ -323,11 +357,26 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
       listeners.roomClosed.add(fn);
       return () => listeners.roomClosed.delete(fn);
     },
+    onGameState(fn) {
+      listeners.gameState.add(fn);
+      return () => listeners.gameState.delete(fn);
+    },
+    onQuestion(fn) {
+      listeners.question.add(fn);
+      return () => listeners.question.delete(fn);
+    },
+    onQuestionCancel(fn) {
+      listeners.questionCancel.add(fn);
+      return () => listeners.questionCancel.delete(fn);
+    },
     sendInput(payload) {
       // Send hits the peer; if the DC is open bytes fly directly, otherwise
       // they route through onSignal → send() → (WS or queue, depending on
       // connectivity).
       if (state.peer) state.peer.send({ type: "input", payload });
+    },
+    answerQuestion(questionId, value) {
+      if (state.peer) state.peer.send({ type: "answer", questionId, value });
     },
     close() {
       if (state.closed) return;

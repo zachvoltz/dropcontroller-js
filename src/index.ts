@@ -1,6 +1,21 @@
 export { Beacon } from "./host";
-export type { Room, Player, HostOptions, ControllerInput } from "./host";
-export type { Transport, PublicPlayer, PlayerProfile, IceServer } from "./protocol";
+export type {
+  Room,
+  Player,
+  HostOptions,
+  ControllerInput,
+  AskOptions,
+  AskTarget,
+} from "./host";
+export type {
+  Transport,
+  PublicPlayer,
+  PlayerProfile,
+  IceServer,
+  GameState,
+  Question,
+  Answer,
+} from "./protocol";
 export {
   AVATAR_STYLES,
   isAvatarStyle,

@@ -88,9 +88,51 @@ export type ServerToPlayer =
   | { type: "error"; message: string }
   | { type: "ping" };
 
+// ===== Shared game-state + question types =====
+
+// Free-form keyed state the host broadcasts to all controllers. Phones merge
+// incoming state into a running record so senders can push partial updates
+// ({ paused: true }) without clobbering fields the host hasn't touched.
+// `paused` is the only reserved key today; everything else is
+// game-defined.
+export type GameState = {
+  paused?: boolean;
+  [key: string]: unknown;
+};
+
+// Asked by the host, answered by one or more players.
+export type Question =
+  | {
+      type: "choice";
+      prompt: string;
+      options: Array<{ id: string; label: string }>;
+      // When false (default), submitting any option resolves the answer;
+      // when true, players can pick multiple and must tap Submit.
+      allowMultiple?: boolean;
+    }
+  | {
+      type: "text";
+      prompt: string;
+      placeholder?: string;
+      // Phone enforces maxLength client-side; host still validates on receive.
+      maxLength?: number;
+    };
+
+export type Answer = {
+  questionId: string;
+  playerId: string;
+  // `string[]` of option ids for choice questions (one id unless allowMultiple
+  // is set); `string` of typed text for text questions.
+  value: string | string[];
+};
+
 // ===== Data-channel envelope (flows directly between peers after ICE) =====
 
 export type DataMessage =
-  | { type: "input"; payload: unknown }                // player → host
-  | { type: "host_message"; payload: unknown }         // host → player
-  | { type: "template_switch"; templateId: string };   // host → player (mirrors template_changed)
+  | { type: "input"; payload: unknown }                                               // player → host
+  | { type: "answer"; questionId: string; value: string | string[] }                  // player → host
+  | { type: "host_message"; payload: unknown }                                        // host → player
+  | { type: "template_switch"; templateId: string }                                   // host → player (mirrors template_changed)
+  | { type: "gamestate"; state: GameState }                                           // host → player
+  | { type: "question"; questionId: string; question: Question }                      // host → player
+  | { type: "question_cancel"; questionId: string };                                  // host → player

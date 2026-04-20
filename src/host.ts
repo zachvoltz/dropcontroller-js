@@ -1,9 +1,12 @@
 import { PeerChannel, type SignalOut } from "./peer";
 import type {
+  Answer,
   DataMessage,
+  GameState,
   HostToServer,
   IceServer,
   PublicPlayer,
+  Question,
   ServerToHost,
   Transport,
 } from "./protocol";
@@ -27,6 +30,15 @@ export type HostOptions = {
 export type Player = PublicPlayer;
 
 export type ControllerInput = { type: string; [k: string]: unknown };
+
+export type AskOptions = {
+  /** How long to wait for answers before resolving with whatever's collected. Default 60s. */
+  timeoutMs?: number;
+  /** Fires once per answer as it arrives — useful for progressive UIs. */
+  onAnswer?: (answer: Answer) => void;
+};
+
+export type AskTarget = "all" | Player | string;
 
 type RoomCreateResponse = {
   code: string;
@@ -56,6 +68,25 @@ export type Room = {
   broadcast(payload: unknown): void;
   /** Swap the controller UI mid-session. Every phone re-renders. */
   setTemplate(templateId: string): Promise<void>;
+  /**
+   * Broadcast partial game state to every connected controller. Phones merge
+   * incoming state into a running record, so sending `{ paused: true }`
+   * doesn't wipe out other fields the host has set this session. Use for
+   * anything UI-facing (pause indicators, current score, round, etc.).
+   */
+  setGameState(state: GameState): void;
+  /**
+   * Ask a question of one player or everyone in the room. Resolves with the
+   * collected answers when every target has responded or `timeoutMs` fires
+   * (default 60s) — whichever is first. Phones that disconnect mid-question
+   * are dropped from the expected set so the promise doesn't hang.
+   */
+  ask(target: AskTarget, question: Question, options?: AskOptions): Promise<Answer[]>;
+  /**
+   * Low-level answer stream, independent of any particular `ask()` call.
+   * Handy for games that want to log every answer centrally.
+   */
+  onAnswer(fn: (answer: Answer) => void): () => void;
   /** Remove a phone from the room. */
   kick(playerId: string): void;
   /**
@@ -119,9 +150,18 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     left: new Set<(p: Player, r: "disconnected" | "kicked" | "left") => void>(),
     input: new Set<(p: Player, i: ControllerInput) => void>(),
     transport: new Set<(p: Player, t: Transport) => void>(),
+    answer: new Set<(a: Answer) => void>(),
   };
   const players = new Map<string, Player>();
   const peers = new Map<string, PeerChannel>();
+  // In-flight ask() calls keyed by questionId. Each entry exposes the
+  // lifecycle hooks the message-dispatch + player_left paths need to route
+  // events into the pending Promise.
+  type PendingAsk = {
+    receive: (answer: Answer) => void;
+    dropPlayer: (playerId: string) => void;
+  };
+  const askPending = new Map<string, PendingAsk>();
   let closed = false;
 
   function send(msg: HostToServer) {
@@ -139,6 +179,15 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         if (msg.type === "input") {
           const fromPlayer = players.get(player.id);
           if (fromPlayer) listeners.input.forEach((fn) => fn(fromPlayer, msg.payload as ControllerInput));
+        } else if (msg.type === "answer") {
+          const answer: Answer = {
+            questionId: msg.questionId,
+            playerId: player.id,
+            value: msg.value,
+          };
+          listeners.answer.forEach((fn) => fn(answer));
+          const pending = askPending.get(msg.questionId);
+          if (pending) pending.receive(answer);
         }
       },
       onTransportChange: (t) => {
@@ -181,6 +230,9 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         peers.get(msg.playerId)?.close();
         peers.delete(msg.playerId);
         players.delete(msg.playerId);
+        // Drop departed players from any in-flight ask() so the Promise
+        // doesn't hang waiting for an answer that will never come.
+        for (const pending of askPending.values()) pending.dropPlayer(msg.playerId);
         if (p) listeners.left.forEach((fn) => fn(p, msg.reason));
         return;
       }
@@ -279,6 +331,76 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     kick(playerId) {
       send({ type: "kick", playerId });
     },
+    setGameState(state) {
+      for (const peer of peers.values()) peer.send({ type: "gamestate", state });
+    },
+    ask(target, question, options = {}) {
+      const questionId = `q_${randomQuestionId()}`;
+      const timeoutMs = options.timeoutMs ?? 60_000;
+
+      // Resolve target → set of player ids. "all" captures everyone present
+      // at ask-time; late-joiners are not included (consistent with "who
+      // was asked" semantics and avoids surprising hang behavior).
+      const targetIds: string[] =
+        target === "all"
+          ? [...players.keys()]
+          : typeof target === "string"
+            ? [target]
+            : [target.id];
+
+      // Nothing to ask — return an empty array synchronously.
+      if (targetIds.length === 0) return Promise.resolve([]);
+
+      // Deliver the question to each target peer. If a peer is missing
+      // (disconnected between our snapshot and now) we silently skip it
+      // and rely on the post-resolve cleanup below to not re-target it.
+      for (const pid of targetIds) {
+        const peer = peers.get(pid);
+        if (peer) peer.send({ type: "question", questionId, question });
+      }
+
+      return new Promise<Answer[]>((resolve) => {
+        const collected: Answer[] = [];
+        const unanswered = new Set(targetIds);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let done = false;
+
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (timer) clearTimeout(timer);
+          askPending.delete(questionId);
+          // Pull the dialog off any phones that never answered so the UI
+          // doesn't sit there forever after the ask() promise resolves.
+          for (const pid of unanswered) {
+            const peer = peers.get(pid);
+            if (peer) peer.send({ type: "question_cancel", questionId });
+          }
+          resolve(collected);
+        };
+
+        askPending.set(questionId, {
+          receive: (answer) => {
+            if (!unanswered.has(answer.playerId)) return;
+            unanswered.delete(answer.playerId);
+            collected.push(answer);
+            options.onAnswer?.(answer);
+            if (unanswered.size === 0) finish();
+          },
+          dropPlayer: (playerId) => {
+            if (!unanswered.has(playerId)) return;
+            unanswered.delete(playerId);
+            if (unanswered.size === 0) finish();
+          },
+        });
+
+        timer = setTimeout(finish, timeoutMs);
+      });
+    },
+    onAnswer(fn) {
+      listeners.answer.add(fn);
+      return () => listeners.answer.delete(fn);
+    },
     async getPlayerData(player, key) {
       const profileId = requireProfileId(player);
       const res = await fetch(
@@ -326,6 +448,12 @@ async function hostRoom(options: HostOptions): Promise<Room> {
 }
 
 // ===== Helpers =====
+
+function randomQuestionId(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 function requireProfileId(player: Player): string {
   const id = player.profile?.id;
