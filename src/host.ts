@@ -100,7 +100,13 @@ async function hostRoom(options: HostOptions): Promise<Room> {
   const created = (await createRes.json()) as RoomCreateResponse;
 
   // 2. Get TURN credentials. Non-fatal if the TURN path is degraded.
-  const iceServers = await fetchIceServers(apiUrl, created.code);
+  //    `local-only` hosts skip this entirely — they never want a relay
+  //    candidate in the pool, so there's no point asking for credentials.
+  //    `filterIceServers` in peer.ts is the authoritative drop in case
+  //    credentials slip through (defense in depth), but skipping the
+  //    fetch means a local-only room works offline without the API.
+  const iceServers =
+    options.transport === "local-only" ? [] : await fetchIceServers(apiUrl, created.code);
 
   // 3. Open the host signaling WebSocket. Must include the API key because WS
   //    upgrades don't run through Hono middleware the same way.

@@ -61,7 +61,12 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
   if (!lookup.ok) throw new Error(`Room ${code} not found`);
   const { playerWsUrl } = (await lookup.json()) as { playerWsUrl: string };
 
-  const iceServers = await fetchIceServers(apiUrl, code);
+  // Skip the TURN credentials fetch when the caller forced `local-only` so
+  // an offline LAN join works without any API round-trips beyond the
+  // initial room lookup. Host-side local-only is also enforced in peer.ts
+  // via `filterIceServers` — this is the belt-and-suspenders short-circuit.
+  const iceServers =
+    options.transport === "local-only" ? [] : await fetchIceServers(apiUrl, code);
 
   // Mutable session state — `ws` and `peer` get replaced across reconnects;
   // everything else (playerId, resumeToken, template) survives.
