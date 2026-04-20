@@ -58,6 +58,20 @@ export type Room = {
   setTemplate(templateId: string): Promise<void>;
   /** Remove a phone from the room. */
   kick(playerId: string): void;
+  /**
+   * Read a value previously stored via `setPlayerData`. Returns `null` when
+   * no value exists for that key. Rejects when the player has no profile
+   * (unprofiled guests can't persist data — ask the phone to set a profile).
+   */
+  getPlayerData(player: Player, key: string): Promise<unknown>;
+  /**
+   * Persist a value for this player, scoped to this app. Value is
+   * JSON-serialised server-side. Free-tier caps: 10KB per value, 100 keys
+   * per (player, app). Rejects with a 413-tier error on overage.
+   */
+  setPlayerData(player: Player, key: string, value: unknown): Promise<void>;
+  /** Remove a stored value. Idempotent. */
+  deletePlayerData(player: Player, key: string): Promise<void>;
   /** End the session. Idempotent. */
   close(): Promise<void>;
 };
@@ -259,6 +273,39 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     kick(playerId) {
       send({ type: "kick", playerId });
     },
+    async getPlayerData(player, key) {
+      const profileId = requireProfileId(player);
+      const res = await fetch(
+        `${apiUrl}/api/apps/${encodeURIComponent(options.appId)}/players/${encodeURIComponent(profileId)}/data/${encodeURIComponent(key)}`,
+        { headers: { Authorization: `Bearer ${options.apiKey}` } }
+      );
+      if (!res.ok) throw new Error(await formatFetchError(res, "getPlayerData"));
+      const body = (await res.json()) as { value: unknown };
+      return body.value;
+    },
+    async setPlayerData(player, key, value) {
+      const profileId = requireProfileId(player);
+      const res = await fetch(
+        `${apiUrl}/api/apps/${encodeURIComponent(options.appId)}/players/${encodeURIComponent(profileId)}/data/${encodeURIComponent(key)}`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${options.apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ value }),
+        }
+      );
+      if (!res.ok) throw new Error(await formatFetchError(res, "setPlayerData"));
+    },
+    async deletePlayerData(player, key) {
+      const profileId = requireProfileId(player);
+      const res = await fetch(
+        `${apiUrl}/api/apps/${encodeURIComponent(options.appId)}/players/${encodeURIComponent(profileId)}/data/${encodeURIComponent(key)}`,
+        { method: "DELETE", headers: { Authorization: `Bearer ${options.apiKey}` } }
+      );
+      if (!res.ok) throw new Error(await formatFetchError(res, "deletePlayerData"));
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -273,6 +320,30 @@ async function hostRoom(options: HostOptions): Promise<Room> {
 }
 
 // ===== Helpers =====
+
+function requireProfileId(player: Player): string {
+  const id = player.profile?.id;
+  if (!id) {
+    throw new Error(
+      `Beacon: player ${player.id} has no profile — they joined as a guest. ` +
+        `Ask them to set up a profile on their phone before persisting data.`
+    );
+  }
+  return id;
+}
+
+async function formatFetchError(res: Response, op: string): Promise<string> {
+  let detail = "";
+  try {
+    const body = (await res.json()) as { error?: string };
+    if (body?.error) detail = `: ${body.error}`;
+  } catch {
+    try {
+      detail = `: ${await res.text()}`;
+    } catch {}
+  }
+  return `Beacon.${op} failed (${res.status})${detail}`;
+}
 
 function signalToHostEnvelope(signal: SignalOut, toPlayerId: string): HostToServer {
   switch (signal.type) {

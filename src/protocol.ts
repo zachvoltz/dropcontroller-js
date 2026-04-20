@@ -3,11 +3,22 @@
 
 export type Transport = "local" | "direct-wan" | "relay";
 
+// Persistent cross-app player identity. Present when a phone has set up a
+// profile in the controller app; absent when a player joined with only a
+// name prompt (pre-profile era, or declined-to-profile guest).
+export type PlayerProfile = {
+  id: string;
+  displayName: string;
+  avatarSeed: string;
+  avatarStyle: string;
+};
+
 export type PublicPlayer = {
   id: string;
   name: string;
   joinedAt: number;
   transport: Transport;
+  profile?: PlayerProfile;
 };
 
 export type IceServer = {

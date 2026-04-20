@@ -12,6 +12,10 @@
     "./player": {
       "types": "./src/player.ts",
       "default": "./src/player.ts"
+    },
+    "./avatar": {
+      "types": "./src/avatar.ts",
+      "default": "./src/avatar.ts"
     }
   },
   "types": "./src/index.ts",

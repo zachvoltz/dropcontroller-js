@@ -12,6 +12,13 @@ export type PlayerOptions = {
   code: string;
   /** Display name the player chose. */
   name: string;
+  /**
+   * Persistent profile id (`ppf_…`). If provided, the server hydrates the
+   * player's displayName + avatar from its DB copy and surfaces the full
+   * profile on the host's `Player.profile`. Sending only the id keeps the
+   * WS URL small; the server treats DB as source of truth.
+   */
+  profileId?: string;
   /** Override API origin (defaults to window.location.origin). */
   apiUrl?: string;
   /** Force local-first or testing-only relay. */
@@ -151,6 +158,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
 
   async function openSession(): Promise<void> {
     const params: Record<string, string> = { name: options.name };
+    if (options.profileId) params.profileId = options.profileId;
     if (state.playerId && state.resumeToken) {
       params.resume = state.playerId;
       params.token = state.resumeToken;
