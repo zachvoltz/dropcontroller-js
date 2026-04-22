@@ -596,5 +596,5 @@ function defaultApiUrl(): string {
     if (host === "localhost" || host === "127.0.0.1") return window.location.origin;
     if (host.endsWith("pages.dev") || host === "usedropcontroller.dev") return window.location.origin;
   }
-  return "https://beacon-web-35a.pages.dev";
+  return "https://usedropcontroller.dev";
 }
