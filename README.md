@@ -10,9 +10,11 @@ a game controller via QR code. No app install, no networking layer.
 ## Install
 
 ```bash
+pnpm add @beacon/sdk
+# or
 npm install @beacon/sdk
 # or
-pnpm add @beacon/sdk
+yarn add @beacon/sdk
 ```
 
 ## Usage
@@ -56,3 +58,20 @@ player profiles, connectivity model, and pricing.
 ## License
 
 Apache-2.0 — see [LICENSE](./LICENSE).
+
+## For maintainers — publishing
+
+The [`publish-sdk`](../../.github/workflows/publish-sdk.yml) workflow runs `pnpm publish` end-to-end: it pnpm-installs, typechecks, guards against a stray `"private": true`, and publishes with npm provenance. Two trigger paths:
+
+- **Tag push** — push `sdk-js-v<semver>` (eg. `sdk-js-v0.2.0`) and the workflow runs the real publish.
+- **Manual dispatch** — Actions → "Publish @beacon/sdk" → Run workflow. The `dry_run` input defaults to true so you can rehearse without side effects.
+
+To test locally before tagging, from `packages/sdk-js/`:
+
+```bash
+pnpm exec tsc --noEmit            # typecheck
+pnpm pack                         # produces @beacon-sdk-<version>.tgz; inspect the tarball
+pnpm publish --dry-run --no-git-checks   # exercises the full publish without posting
+```
+
+Once the brand decision lands, flip `"private": true` → `false` in [`package.json`](./package.json) and update the package name.
