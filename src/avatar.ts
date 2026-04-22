@@ -43,6 +43,42 @@ export function renderAvatarDataUrl(
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }
 
+// Structural shape accepted by the player-aware helpers. Matches host.ts's
+// `Player` without importing it, so this module stays leaf-level and
+// consumers of just `@beacon/sdk/avatar` don't pull the host bundle.
+type PlayerLike = {
+  id: string;
+  name: string;
+  profile?: {
+    avatarStyle: string;
+    avatarSeed: string;
+    displayName: string;
+  };
+};
+
+/**
+ * Render the avatar for a `Player`, falling back to a deterministic
+ * "initials" avatar seeded by the session id when the player joined as a
+ * guest (no persistent profile). Callers get an SVG for every player, so
+ * UI code never has to branch on profile presence.
+ */
+export function renderPlayerAvatarSvg(player: PlayerLike): string {
+  if (player.profile) {
+    return renderAvatarSvg(
+      player.profile.avatarStyle,
+      player.profile.avatarSeed,
+      player.profile.displayName
+    );
+  }
+  return renderAvatarSvg("initials", player.id, player.name);
+}
+
+/** Convenience for `<img src=…>` usage with a `Player`. */
+export function renderPlayerAvatarDataUrl(player: PlayerLike): string {
+  const svg = renderPlayerAvatarSvg(player);
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 // ===== Styles =====
 
 function avatarInitials(seed: string, displayName: string): string {

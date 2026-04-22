@@ -21,6 +21,8 @@ export {
   isAvatarStyle,
   renderAvatarSvg,
   renderAvatarDataUrl,
+  renderPlayerAvatarSvg,
+  renderPlayerAvatarDataUrl,
   type AvatarStyle,
 } from "./avatar";
 export {

@@ -53,7 +53,9 @@ player profiles, connectivity model, and pricing.
   web app; you usually don't import this directly).
 - `@beacon/sdk/avatar` — deterministic SVG avatar generator matching the
   phone's rendering, so your game can draw the same avatar alongside each
-  player's score.
+  player's score. `renderPlayerAvatarSvg(player)` / `renderPlayerAvatarDataUrl(player)`
+  take a `Player` and render their profile's avatar (or a graceful guest
+  fallback when no profile is set).
 
 ## License
 
