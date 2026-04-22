@@ -1,7 +1,7 @@
 {
-  "name": "@beacon/sdk",
+  "name": "@dropcontroller/sdk",
   "version": "0.1.0",
-  "description": "Host SDK for poketsticks — turn any phone into a game controller via QR code.",
+  "description": "Host SDK for DropController — turn any phone into a game controller via QR code.",
   "keywords": [
     "game-dev",
     "multiplayer",
@@ -10,17 +10,17 @@
     "phone-controller",
     "qr-code",
     "jackbox",
-    "poketsticks"
+    "dropcontroller"
   ],
-  "author": "poketsticks",
+  "author": "dropcontroller",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/beacon-sdk/beacon"
+    "url": "https://github.com/dropcontroller-dev/dropcontroller-js"
   },
-  "homepage": "https://beacon-web-35a.pages.dev",
+  "homepage": "https://usedropcontroller.dev",
   "bugs": {
-    "url": "https://github.com/beacon-sdk/beacon/issues"
+    "url": "https://github.com/dropcontroller-dev/dropcontroller-js/issues"
   },
   "private": true,
   "type": "module",

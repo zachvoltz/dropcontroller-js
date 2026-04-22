@@ -45,7 +45,7 @@ export function renderAvatarDataUrl(
 
 // Structural shape accepted by the player-aware helpers. Matches host.ts's
 // `Player` without importing it, so this module stays leaf-level and
-// consumers of just `@beacon/sdk/avatar` don't pull the host bundle.
+// consumers of just `@dropcontroller/sdk/avatar` don't pull the host bundle.
 type PlayerLike = {
   id: string;
   name: string;

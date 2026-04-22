@@ -262,7 +262,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
         }
 
         case "offer":
-          state.peer?.acceptOffer(msg.sdp).catch((err) => console.error("[beacon] acceptOffer failed", err));
+          state.peer?.acceptOffer(msg.sdp).catch((err) => console.error("[dropcontroller] acceptOffer failed", err));
           return;
 
         case "ice":
@@ -313,7 +313,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
           return;
 
         case "error":
-          console.error(`[beacon] server error: ${msg.message}`);
+          console.error(`[dropcontroller] server error: ${msg.message}`);
           return;
       }
     });

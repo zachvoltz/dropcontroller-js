@@ -1,4 +1,4 @@
-export { Beacon } from "./host";
+export { DropController } from "./host";
 export type {
   Room,
   Player,

@@ -12,13 +12,13 @@ import type {
 } from "./protocol";
 
 export type HostOptions = {
-  /** `app_xxxxxxxx` from the Beacon dashboard. */
+  /** `app_xxxxxxxx` from the DropController dashboard. */
   appId: string;
   /** `bk_xxxxxxxx` from the dashboard (should live in a server env, not the browser for prod games). */
   apiKey: string;
   /** Which built-in controller template the phones should render. */
   controllerTemplate?: string;
-  /** Override API host — defaults to the Beacon-hosted API. */
+  /** Override API host — defaults to the DropController-hosted API. */
   apiUrl?: string;
   /** Override web host (used to build the QR URL). Defaults to the API host's origin. */
   webUrl?: string;
@@ -107,7 +107,7 @@ export type Room = {
   close(): Promise<void>;
 };
 
-export const Beacon = {
+export const DropController = {
   /** Create and join a new room. Resolves once the room is ready for phones. */
   host: hostRoom,
 };
@@ -126,7 +126,7 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     body: JSON.stringify({ appId: options.appId, controllerTemplate }),
   });
   if (!createRes.ok) {
-    throw new Error(`Beacon.host: room creation failed (${createRes.status}): ${await createRes.text()}`);
+    throw new Error(`DropController.host: room creation failed (${createRes.status}): ${await createRes.text()}`);
   }
   const created = (await createRes.json()) as RoomCreateResponse;
 
@@ -311,7 +311,7 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         return;
 
       case "error":
-        console.error(`[beacon] server error: ${msg.message}`);
+        console.error(`[dropcontroller] server error: ${msg.message}`);
         return;
     }
   }
@@ -518,7 +518,7 @@ function requireProfileId(player: Player): string {
   const id = player.profile?.id;
   if (!id) {
     throw new Error(
-      `Beacon: player ${player.id} has no profile — they joined as a guest. ` +
+      `DropController: player ${player.id} has no profile — they joined as a guest. ` +
         `Ask them to set up a profile on their phone before persisting data.`
     );
   }
@@ -535,7 +535,7 @@ async function formatFetchError(res: Response, op: string): Promise<string> {
       detail = `: ${await res.text()}`;
     } catch {}
   }
-  return `Beacon.${op} failed (${res.status})${detail}`;
+  return `DropController.${op} failed (${res.status})${detail}`;
 }
 
 function signalToHostEnvelope(signal: SignalOut, toPlayerId: string): HostToServer {
@@ -571,7 +571,7 @@ function openWebSocket(url: string): Promise<WebSocket> {
     const ws = new WebSocket(url);
     const timeout = setTimeout(() => {
       try { ws.close(); } catch {}
-      reject(new Error("Beacon.host: timed out opening signaling WebSocket"));
+      reject(new Error("DropController.host: timed out opening signaling WebSocket"));
     }, 10_000);
     ws.addEventListener("open", () => {
       clearTimeout(timeout);
@@ -579,7 +579,7 @@ function openWebSocket(url: string): Promise<WebSocket> {
     }, { once: true });
     ws.addEventListener("error", () => {
       clearTimeout(timeout);
-      reject(new Error("Beacon.host: signaling WebSocket error"));
+      reject(new Error("DropController.host: signaling WebSocket error"));
     }, { once: true });
   });
 }
@@ -594,7 +594,7 @@ function defaultApiUrl(): string {
   if (typeof window !== "undefined") {
     const host = window.location.hostname;
     if (host === "localhost" || host === "127.0.0.1") return window.location.origin;
-    if (host.endsWith("pages.dev") || host === "usebeacon.dev") return window.location.origin;
+    if (host.endsWith("pages.dev") || host === "usedropcontroller.dev") return window.location.origin;
   }
   return "https://beacon-web-35a.pages.dev";
 }
