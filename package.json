@@ -1,6 +1,27 @@
 {
   "name": "@beacon/sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
+  "description": "Host SDK for poketsticks — turn any phone into a game controller via QR code.",
+  "keywords": [
+    "game-dev",
+    "multiplayer",
+    "controller",
+    "webrtc",
+    "phone-controller",
+    "qr-code",
+    "jackbox",
+    "poketsticks"
+  ],
+  "author": "poketsticks",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/beacon-sdk/beacon"
+  },
+  "homepage": "https://beacon-web-35a.pages.dev",
+  "bugs": {
+    "url": "https://github.com/beacon-sdk/beacon/issues"
+  },
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -21,7 +42,8 @@
   "types": "./src/index.ts",
   "files": [
     "src",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dependencies": {
     "@msgpack/msgpack": "^3.1.3"
