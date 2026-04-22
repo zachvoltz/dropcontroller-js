@@ -39,8 +39,8 @@ export type SignalOut =
   | { type: "offer"; sdp: string }
   | { type: "answer"; sdp: string }
   | { type: "ice"; candidate: RTCIceCandidateInit }
-  // Relay payload is the msgpack-encoded DataMessage, base64-wrapped so it
-  // round-trips through the JSON signaling envelope.
+  // Relay payload is the DataMessage (JSON-encoded) bytes, base64-wrapped
+  // so they round-trip through the JSON signaling envelope.
   | { type: "relay-data"; payload: string }
   | { type: "transport"; transport: Transport };
 
@@ -142,7 +142,7 @@ export class PeerChannel {
     }
   }
 
-  /** Feed an inbound relay-data payload (base64 of msgpack bytes). */
+  /** Feed an inbound relay-data payload (base64 of JSON-encoded bytes). */
   handleRelayData(payload: unknown): void {
     if (typeof payload !== "string") return;
     let msg: DataMessage | null;
@@ -165,7 +165,7 @@ export class PeerChannel {
       try {
         // RTCDataChannel.send accepts ArrayBufferView at runtime; the TS lib
         // narrows to an ArrayBuffer-backed variant, so the cast unblocks the
-        // msgpack Uint8Array without a wasted copy.
+        // Uint8Array without a wasted copy.
         this.dc.send(bytes as unknown as ArrayBuffer);
       } catch {
         // DC might have died between readyState check and send; fall back to relay.
