@@ -57,6 +57,17 @@ export type PlayerSession = {
    * already answered or the ask() timed out. UI should dismiss the dialog.
    */
   onQuestionCancel(fn: (questionId: string) => void): () => void;
+  /**
+   * Signaling WS of the host just dropped ("disconnected") or came back
+   * ("connected"). The data channel may keep flowing P2P through a
+   * disconnected window, so the callback is mostly for UI affordance
+   * (show a "host reconnecting" hint and clear it when they're back).
+   * On "connected" the SDK has already torn down the stale peer and is
+   * waiting for a fresh SDP offer from the returning host.
+   */
+  onHostConnectionChanged(
+    fn: (state: "connected" | "disconnected", info?: { graceMs?: number }) => void
+  ): () => void;
   /** Send an input event up to the host. */
   sendInput(payload: unknown): void;
   /** Reply to an outstanding question. Silent if the id is unknown/stale. */
@@ -117,6 +128,9 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
     gameState: new Set<(state: GameState) => void>(),
     question: new Set<(q: IncomingQuestion) => void>(),
     questionCancel: new Set<(questionId: string) => void>(),
+    hostConnection: new Set<
+      (state: "connected" | "disconnected", info?: { graceMs?: number }) => void
+    >(),
   };
 
   function send(msg: PlayerToServer) {
@@ -264,6 +278,24 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
           listeners.templateChanged.forEach((fn) => fn(msg.templateId));
           return;
 
+        case "host_disconnected":
+          // Host's signaling WS dropped; server is holding the room for
+          // `graceMs` while the host tries to reconnect. We don't tear
+          // down the peer — the data channel may keep flowing P2P through
+          // the gap, so inputs can still reach an alive host browser.
+          listeners.hostConnection.forEach((fn) => fn("disconnected", { graceMs: msg.graceMs }));
+          return;
+
+        case "host_resumed":
+          // Host is back. The previous WebRTC session died with the WS,
+          // so tear down the stale peer and stand up a new one ready to
+          // accept the fresh offer the host SDK's room_ready handler
+          // will send once it rebuilds from its snapshot.
+          state.peer?.close();
+          state.peer = buildPeer();
+          listeners.hostConnection.forEach((fn) => fn("connected"));
+          return;
+
         case "kicked":
           state.closed = true;
           listeners.roomClosed.forEach((fn) => fn("kicked"));
@@ -368,6 +400,10 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
     onQuestionCancel(fn) {
       listeners.questionCancel.add(fn);
       return () => listeners.questionCancel.delete(fn);
+    },
+    onHostConnectionChanged(fn) {
+      listeners.hostConnection.add(fn);
+      return () => listeners.hostConnection.delete(fn);
     },
     sendInput(payload) {
       // Send hits the peer; if the DC is open bytes fly directly, otherwise

@@ -142,7 +142,14 @@ async function hostRoom(options: HostOptions): Promise<Room> {
   // 3. Open the host signaling WebSocket. Must include the API key because WS
   //    upgrades don't run through Hono middleware the same way.
   const hostWsUrl = withQuery(created.hostWsUrl, { key: options.apiKey });
-  const ws = await openWebSocket(hostWsUrl);
+  let ws = await openWebSocket(hostWsUrl);
+
+  // Reconnect schedule: total ~57s, fits inside the server's 60s ghost-host
+  // grace. If we blow through every retry the server gives up and finalises
+  // the room; we do the same locally below.
+  const HOST_RECONNECT_DELAYS_MS = [500, 1500, 3000, 7000, 15000, 30000];
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   // 4. Wire up state.
   const listeners = {
@@ -165,6 +172,10 @@ async function hostRoom(options: HostOptions): Promise<Room> {
   let closed = false;
 
   function send(msg: HostToServer) {
+    // During a reconnect blip ws might not be OPEN. We drop rather than
+    // queue — any message worth sending is either regenerated post-resume
+    // (SDP handshake rebuilds on room_ready) or triggered again by app
+    // code when the user retries (setTemplate / kick).
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   }
 
@@ -201,13 +212,22 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     return peer;
   }
 
-  ws.addEventListener("message", (event) => {
+  function onServerMessage(event: MessageEvent) {
     let msg: ServerToHost | null = null;
     try { msg = JSON.parse(String(event.data)) as ServerToHost; } catch { return; }
     if (!msg) return;
 
     switch (msg.type) {
       case "room_ready":
+        // Idempotent — clear any stale peers before rebuilding. On fresh
+        // connect both maps are empty, so the loops no-op. On resume we
+        // tear down the peers that died with the WS blip and rebuild
+        // from the server's authoritative snapshot. Each freshly-made
+        // peer creates a new offer, which the phone's SDK answers after
+        // it receives host_resumed and rebuilds its own PeerChannel.
+        for (const p of peers.values()) p.close();
+        peers.clear();
+        players.clear();
         for (const p of msg.players) {
           players.set(p.id, p);
           const peer = makePeer(p);
@@ -294,16 +314,51 @@ async function hostRoom(options: HostOptions): Promise<Room> {
         console.error(`[beacon] server error: ${msg.message}`);
         return;
     }
-  });
+  }
 
-  ws.addEventListener("close", () => {
+  function onServerClose() {
     if (closed) return;
-    // In 3a we don't reconnect automatically — the session is over if the WS drops.
-    // A polish task in 3c+ is to retry with the same room code + API key.
-    closed = true;
-    for (const p of peers.values()) p.close();
-    peers.clear();
-  });
+    // Don't tear down peers yet — WebRTC data channels don't need the
+    // signaling WS to stay alive once they're established, so inputs
+    // keep flowing between phones and the host browser during the gap.
+    // On successful reconnect, room_ready rebuilds peers cleanly; if we
+    // exhaust the retry budget, scheduleReconnect below does the tear-down.
+    scheduleReconnect();
+  }
+
+  function wireWs(socket: WebSocket) {
+    socket.addEventListener("message", onServerMessage);
+    socket.addEventListener("close", onServerClose);
+  }
+
+  function scheduleReconnect() {
+    if (closed) return;
+    const delay = HOST_RECONNECT_DELAYS_MS[reconnectAttempt];
+    if (delay === undefined) {
+      // Every retry failed. The server has almost certainly already
+      // finalised the room after its own 60s grace; give up locally.
+      closed = true;
+      for (const p of peers.values()) p.close();
+      peers.clear();
+      players.clear();
+      return;
+    }
+    reconnectAttempt++;
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (closed) return;
+      try {
+        ws = await openWebSocket(hostWsUrl);
+        wireWs(ws);
+        send({ type: "hello" });
+        reconnectAttempt = 0;
+      } catch {
+        scheduleReconnect();
+      }
+    }, delay);
+  }
+
+  wireWs(ws);
 
   // Send hello once connected (openWebSocket already waited for open)
   send({ type: "hello" });
@@ -437,6 +492,10 @@ async function hostRoom(options: HostOptions): Promise<Room> {
     async close() {
       if (closed) return;
       closed = true;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       send({ type: "close" });
       try { ws.close(1000, "closed by host"); } catch {}
       for (const p of peers.values()) p.close();

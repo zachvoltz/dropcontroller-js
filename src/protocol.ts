@@ -85,6 +85,13 @@ export type ServerToPlayer =
   | { type: "kicked" }
   | { type: "resume_failed"; reason: "expired" | "unknown" }
   | { type: "room_closed"; reason: "host_left" | "host_closed" }
+  // Host's signaling WS dropped; the server is holding the room open for
+  // `graceMs` to let it come back. Data channels may keep flowing P2P
+  // during the gap — the event is primarily for UI affordance.
+  | { type: "host_disconnected"; graceMs: number }
+  // Host re-attached within the grace window. Clients should tear down
+  // any stale peer and wait for a fresh SDP offer from the returning host.
+  | { type: "host_resumed" }
   | { type: "error"; message: string }
   | { type: "ping" };
 
