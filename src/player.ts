@@ -33,10 +33,22 @@ export type IncomingQuestion = Question & { questionId: string };
 export type PlayerSession = {
   readonly playerId: string;
   readonly controllerTemplate: string;
+  /**
+   * Per-app customized layout, or `null` when the app is using the template's
+   * stock defaults. Renderers should treat null as "use built-in defaults"
+   * rather than blank-canvas. Shape is template-specific; gamepad uses the
+   * Drop Controller config schema (bodyTint, elements[], etc.).
+   */
+  readonly controllerConfig: unknown;
   /** Effective transport. Updates as ICE resolves. */
   readonly transport: Transport;
   onHostMessage(fn: (payload: unknown) => void): () => void;
-  onTemplateChanged(fn: (templateId: string) => void): () => void;
+  /**
+   * Fires whenever the host swaps the controller template. The new
+   * controllerConfig accompanies the change so the renderer can pick it
+   * up alongside the templateId without a separate read.
+   */
+  onTemplateChanged(fn: (templateId: string, controllerConfig: unknown) => void): () => void;
   onTransportChanged(fn: (t: Transport) => void): () => void;
   onRoomClosed(
     fn: (reason: "host_left" | "host_closed" | "kicked" | "disconnected") => void
@@ -110,6 +122,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
     playerId: "",
     resumeToken: "",
     controllerTemplate: "button",
+    controllerConfig: null as unknown,
     transport: "relay" as Transport,
     closed: false,
     // Only `relay-data` and `transport` messages get queued. Offer/answer/ice
@@ -122,7 +135,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
 
   const listeners = {
     hostMessage: new Set<(payload: unknown) => void>(),
-    templateChanged: new Set<(templateId: string) => void>(),
+    templateChanged: new Set<(templateId: string, controllerConfig: unknown) => void>(),
     transportChanged: new Set<(t: Transport) => void>(),
     roomClosed: new Set<(reason: "host_left" | "host_closed" | "kicked" | "disconnected") => void>(),
     gameState: new Set<(state: GameState) => void>(),
@@ -177,7 +190,8 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
           listeners.hostMessage.forEach((fn) => fn(msg.payload));
         } else if (msg.type === "template_switch") {
           state.controllerTemplate = msg.templateId;
-          listeners.templateChanged.forEach((fn) => fn(msg.templateId));
+          state.controllerConfig = null;
+          listeners.templateChanged.forEach((fn) => fn(msg.templateId, null));
         } else if (msg.type === "gamestate") {
           listeners.gameState.forEach((fn) => fn(msg.state));
         } else if (msg.type === "question") {
@@ -237,6 +251,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
           state.playerId = msg.playerId;
           state.resumeToken = msg.resumeToken;
           state.controllerTemplate = msg.controllerTemplate;
+          state.controllerConfig = msg.controllerConfig ?? null;
           state.peer = buildPeer();
           resolveSession(session);
           return;
@@ -248,6 +263,7 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
           // the host will send a fresh SDP offer via `player_resumed`.
           state.resumeToken = msg.resumeToken;
           state.controllerTemplate = msg.controllerTemplate;
+          state.controllerConfig = msg.controllerConfig ?? null;
           state.peer?.close();
           state.peer = buildPeer();
           drainQueue();
@@ -275,7 +291,8 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
 
         case "template_changed":
           state.controllerTemplate = msg.templateId;
-          listeners.templateChanged.forEach((fn) => fn(msg.templateId));
+          state.controllerConfig = msg.controllerConfig ?? null;
+          listeners.templateChanged.forEach((fn) => fn(msg.templateId, state.controllerConfig));
           return;
 
         case "host_disconnected":
@@ -369,6 +386,9 @@ export async function joinRoom(options: PlayerOptions): Promise<PlayerSession> {
     },
     get controllerTemplate() {
       return state.controllerTemplate;
+    },
+    get controllerConfig() {
+      return state.controllerConfig;
     },
     get transport() {
       return state.transport;

@@ -46,6 +46,7 @@ type RoomCreateResponse = {
   hostWsUrl: string;
   playerWsUrl: string;
   controllerTemplate: string;
+  controllerConfig?: unknown;
 };
 
 type TurnResponse = { iceServers: IceServer[]; ttlSeconds: number };

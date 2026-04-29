@@ -52,7 +52,7 @@ export type PlayerToServer =
 // ===== Server → client =====
 
 export type ServerToHost =
-  | { type: "room_ready"; code: string; controllerTemplate: string; players: PublicPlayer[] }
+  | { type: "room_ready"; code: string; controllerTemplate: string; controllerConfig?: unknown; players: PublicPlayer[] }
   | { type: "player_joined"; player: PublicPlayer }
   | { type: "player_left"; playerId: string; reason: "disconnected" | "kicked" | "left" }
   // Fired when a player's WS drops but the grace period is still open — host
@@ -75,13 +75,13 @@ export type ServerToPlayer =
   // On a fresh join the server hands back a `resumeToken` — if the WS drops
   // later, the client reconnects with `?resume=<id>&token=<resumeToken>` and
   // the server re-attaches the same player slot (same id, same name).
-  | { type: "joined"; playerId: string; controllerTemplate: string; resumeToken: string }
-  | { type: "resumed"; playerId: string; controllerTemplate: string; resumeToken: string }
+  | { type: "joined"; playerId: string; controllerTemplate: string; controllerConfig?: unknown; resumeToken: string }
+  | { type: "resumed"; playerId: string; controllerTemplate: string; controllerConfig?: unknown; resumeToken: string }
   | { type: "offer"; from: "host"; sdp: string }
   | { type: "answer"; from: "host"; sdp: string }
   | { type: "ice"; from: "host"; candidate: unknown }
   | { type: "relay-data"; from: "host"; payload: unknown }
-  | { type: "template_changed"; templateId: string }
+  | { type: "template_changed"; templateId: string; controllerConfig?: unknown }
   | { type: "kicked" }
   | { type: "resume_failed"; reason: "expired" | "unknown" }
   | { type: "room_closed"; reason: "host_left" | "host_closed" }
