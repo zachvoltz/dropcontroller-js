@@ -200,6 +200,10 @@ async function hostRoom(options: HostOptions): Promise<Room> {
           listeners.answer.forEach((fn) => fn(answer));
           const pending = askPending.get(msg.questionId);
           if (pending) pending.receive(answer);
+        } else if (msg.type === "ping") {
+          // Round-trip probe — echo immediately on the same channel so the
+          // player can measure DC latency without any clock-sync handshake.
+          peer.send({ type: "pong", t: msg.t });
         }
       },
       onTransportChange: (t) => {

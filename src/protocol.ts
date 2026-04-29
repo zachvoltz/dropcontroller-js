@@ -138,8 +138,13 @@ export type Answer = {
 export type DataMessage =
   | { type: "input"; payload: unknown }                                               // player → host
   | { type: "answer"; questionId: string; value: string | string[] }                  // player → host
+  // Player → host RTT probe. `t` is the player's monotonic clock at send.
+  // Host echoes back a `pong` with the same `t` so the player can compute
+  // the data-channel round-trip without any clock-sync handshake.
+  | { type: "ping"; t: number }                                                       // player → host
   | { type: "host_message"; payload: unknown }                                        // host → player
   | { type: "template_switch"; templateId: string }                                   // host → player (mirrors template_changed)
   | { type: "gamestate"; state: GameState }                                           // host → player
   | { type: "question"; questionId: string; question: Question }                      // host → player
-  | { type: "question_cancel"; questionId: string };                                  // host → player
+  | { type: "question_cancel"; questionId: string }                                   // host → player
+  | { type: "pong"; t: number };                                                      // host → player
