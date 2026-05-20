@@ -39,9 +39,11 @@ export type VotingInput = { type: "vote"; optionId: string };
 
 // Gamepad fires several event kinds. The same thumb-pad emits both analog
 // stick (x, y in [-1, 1]) and digital d-pad events — games can listen to
-// whichever shape fits their mechanic.
+// whichever shape fits their mechanic. Twin-stick games read both `left`
+// and `right` sticks (the default landscape + portrait layouts render
+// both — see `defaultElements()` in apps/web/src/lib/gamepad.ts).
 export type GamepadInput =
-  | { type: "stick"; stick: "left"; x: number; y: number }
+  | { type: "stick"; stick: "left" | "right"; x: number; y: number }
   | { type: "dpad"; direction: "up" | "down" | "left" | "right" | "none" }
   | { type: "button"; button: "a" | "b" | "x" | "y"; pressed: boolean }
   | { type: "trigger"; side: "left" | "right"; pressed: boolean }
