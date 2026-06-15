@@ -599,7 +599,12 @@ function defaultApiUrl(): string {
   if (typeof window !== "undefined") {
     const host = window.location.hostname;
     if (host === "localhost" || host === "127.0.0.1") return window.location.origin;
-    if (host.endsWith("pages.dev") || host === "usedropcontroller.dev") return window.location.origin;
+    if (
+      host.endsWith("pages.dev") ||
+      host === "usedropcontroller.dev" ||
+      host === "www.usedropcontroller.dev"
+    )
+      return window.location.origin;
   }
-  return "https://usedropcontroller.dev";
+  return "https://www.usedropcontroller.dev";
 }
